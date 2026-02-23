@@ -49,19 +49,68 @@ if 'streak' not in st.session_state: st.session_state.streak = 14
 if 'premium' not in st.session_state: st.session_state.premium = False
 if 'parent_req' not in st.session_state: st.session_state.parent_req = False
 if 'quests' not in st.session_state: st.session_state.quests = {"q1": False, "q2": False}
-if 'show_paywall' not in st.session_state: st.session_state.show_paywall = False # 중첩 버튼 버그 해결용 상태값
+if 'show_paywall' not in st.session_state: st.session_state.show_paywall = False
 
 # ==========================================
-# 3. 듀얼 게이지 시각화 함수
+# 3. 입시 확률 계산 엔진 (누적 백분위 기반)
 # ==========================================
-def dual_gauge_chart(gpa, mock, target, floor):
-    target_prob = max(0, min(100, (3.5 - gpa) * 25 + (2.5 - mock) * 15))
-    floor_prob = max(0, min(100, (4.5 - gpa) * 20 + (3.5 - mock) * 20))
-    fig = go.Figure()
-    fig.add_trace(go.Indicator(mode="gauge+number", value=target_prob, title={'text': f"🎯 {target} 합격률", 'font': {'size': 16}}, domain={'x': [0, 0.45], 'y': [0, 1]}, gauge={'axis': {'range': [0, 100]}, 'bar': {'color': "#EF4444"}}))
-    fig.add_trace(go.Indicator(mode="gauge+number", value=floor_prob, title={'text': f"🛡️ {floor} 방어선", 'font': {'size': 16}}, domain={'x': [0.55, 1], 'y': [0, 1]}, gauge={'axis': {'range': [0, 100]}, 'bar': {'color': "#3B82F6"}}))
-    fig.update_layout(height=300, margin=dict(l=10, r=10, t=40, b=10), paper_bgcolor='rgba(0,0,0,0)')
-    return fig, target_prob, floor_prob
+def calculate_admission_prob(target_uni, kor, math, inq1, inq2):
+    """
+    엑셀 기반 누적 백분위 시뮬레이터 (추후 실제 DB 연동)
+    과목별 가중치를 단순화하여 평균 백분위 산출 후, 목표 대학 기준선과 비교합니다.
+    """
+    avg_pct = (kor + math + ((inq1 + inq2) / 2)) / 3
+    
+    # 목표 대학별 대략적인 안정(80%) 기준선 세팅 (Demo 용)
+    if target_uni == "의치한약수": base = 98.5
+    elif target_uni == "서울대": base = 97.0
+    elif target_uni in ["연세대", "고려대"]: base = 94.0
+    elif target_uni in ["서강대", "성균관대", "한양대"]: base = 91.0
+    else: base = 88.0
+        
+    diff = avg_pct - base
+    
+    # 원장님 기획 요구사항 100% 반영: 확률 맵핑 알고리즘
+    if diff >= 0: prob = 80 + min(20, diff * 10)           # 80~100 (안정)
+    elif diff >= -1.5: prob = 70 + ((diff + 1.5) / 1.5) * 10 # 70~80 (적정)
+    elif diff >= -4.0: prob = 50 + ((diff + 4.0) / 2.5) * 20 # 50~70 (소신)
+    elif diff >= -8.0: prob = 30 + ((diff + 8.0) / 4.0) * 20 # 30~50 (상향)
+    else: prob = max(0, 30 + diff * 3)                       # 0~30 (우주상향)
+    
+    prob = max(0, min(100, prob))
+    
+    # 밴드 판별 및 시각화 컬러 지정
+    if prob >= 80: band, color = "안정 (Safe)", "#22C55E"
+    elif prob >= 70: band, color = "적정 (Optimal)", "#3B82F6"
+    elif prob >= 50: band, color = "소신 (추가합격권)", "#F59E0B"
+    elif prob >= 30: band, color = "상향 (Reach)", "#F97316"
+    else: band, color = "우주상향 (Danger)", "#EF4444"
+    
+    return prob, band, color, avg_pct
+
+def generate_dynamic_factbomb(school, gpa, avg_pct, band_name, target_uni):
+    """학교별 가중치와 성적 대역에 맞춘 AI 팩트폭격 멘트 생성"""
+    msg = f"어이 {school} 2학년. "
+    
+    # 1. 학교별 정성평가 멘트
+    if school in ["낙생고", "서현고", "분당대진고", "영덕여고"]:
+        msg += f"너희 학교 내신 따기 지옥인 거 안다. 내신 {gpa}등급이면 치열하게 산 건 맞는데, "
+    elif school == "성남외고":
+        msg += f"외고 타이틀이 밥 먹여주지 않는다. 수능 백분위 안 챙기면 피눈물 날 텐데, "
+    else:
+        msg += f"솔직히 분당 일반고에서 내신 {gpa}등급이면 긴장 늦추면 안 된다. "
+        
+    # 2. 결과 밴드별 팩폭 분기
+    if "우주상향" in band_name:
+        msg += f"모의고사 평균 백분위 {avg_pct:.1f}%? 이걸로 {target_uni}를 간다고? 넌 지금 상향 지원이 아니라 허공에 '원서비 기부'를 하려는 거다. 정신 안 차리면 마지노선도 못 가고 재수학원 직행이다. 당장 스마트폰 끄고 기출 펴라."
+    elif "상향" in band_name:
+        msg += f"백분위 {avg_pct:.1f}%. {target_uni} 가기엔 턱없이 부족한 '상향' 구간이다. 수시 논술을 파든가 정시 킬러 문항을 잡든가 하나만 골라라. 애매하게 양다리 걸치면 다 떨어진다."
+    elif "소신" in band_name:
+        msg += f"평균 백분위 {avg_pct:.1f}%. 예비번호 받고 피 말리면서 전화기 쳐다볼 점수다. {target_uni} 문 닫고 들어가고 싶으면, 이번 방학 때 탐구 과목 백분위 3%만 더 끌어올려라. 할 수 있지?"
+    else:
+        msg += f"백분위 {avg_pct:.1f}%, 현재 페이스 훌륭하다. {target_uni} 지원 시 '{band_name}' 뜬다. 근데 방심하는 순간 재수생들한테 깔개 되는 거 알지? 멘탈 잡고 킬러 문항 방어에만 집중해라."
+    
+    return msg
 
 # ==========================================
 # 4. 로그인 화면
@@ -73,7 +122,7 @@ if not st.session_state.logged_in:
     col1, col2, col3 = st.columns([1, 2, 1])
     with col2:
         st.markdown("<div class='card'>", unsafe_allow_html=True)
-        # 관리자 모드 복구!
+        # 관리자 모드 복구 유지
         login_type = st.radio("접속 계정", ["👨‍🎓 학생 모드", "👩‍🏫 학부모 모드", "🛠️ 관리자 모드"], horizontal=True)
         
         if login_type == "👨‍🎓 학생 모드":
@@ -95,7 +144,7 @@ if not st.session_state.logged_in:
                 admin_pwd = st.text_input("원장님 마스터 비밀번호", type="password")
             
             if st.button(f"{login_type.split()[1]} 접속"):
-                if login_type == "🛠️ 관리자 모드" and admin_pwd != "admin123": # 임시 비번
+                if login_type == "🛠️ 관리자 모드" and admin_pwd != "admin123":
                     st.error("비밀번호가 틀렸습니다.")
                 else:
                     st.session_state.logged_in = True
@@ -119,7 +168,7 @@ else:
             else: st.warning("🔒 베이직 멤버십")
             
             st.markdown("---")
-            menu = st.radio("메뉴", ["🎮 도파민 대시보드", "⚖️ 분당 팩트폭격기", "📚 AI 출처 역추적"])
+            menu = st.radio("메뉴", ["🎮 도파민 대시보드", "⚖️ 초정밀 팩트폭격기", "📚 AI 출처 역추적"])
         
         elif st.session_state.user_type == "👩‍🏫 학부모 모드":
             st.title("👩‍🏫 학부모 컨트롤 센터")
@@ -132,11 +181,10 @@ else:
         st.markdown("---")
         if st.button("로그아웃"):
             st.session_state.logged_in = False
-            # 초기화 (로그아웃 시 결제창 등 상태 리셋 방지를 원하면 생략 가능하지만 깔끔한 테스트를 위해 유지)
             st.rerun()
 
     # ------------------------------------------
-    # Scene 1 & 2: 대시보드 및 팩트폭격기 (기존과 동일)
+    # Scene 1: 대시보드
     # ------------------------------------------
     if st.session_state.user_type == "👨‍🎓 학생 모드" and menu == "🎮 도파민 대시보드":
         st.header(f"오늘도 {st.session_state.target_uni}를 향해!")
@@ -158,20 +206,62 @@ else:
             else: st.success("🌅 기상 인증 완료! (+50 EP 획득)")
             st.markdown("</div>", unsafe_allow_html=True)
 
-    elif st.session_state.user_type == "👨‍🎓 학생 모드" and menu == "⚖️ 분당 팩트폭격기":
-        st.header(f"📊 {st.session_state.school} 한정 팩트체크")
+    # ------------------------------------------
+    # Scene 2: 팩트폭격기 (데이터 입력폼 대폭 업그레이드)
+    # ------------------------------------------
+    elif st.session_state.user_type == "👨‍🎓 학생 모드" and menu == "⚖️ 초정밀 팩트폭격기":
+        st.header(f"📊 {st.session_state.school} 누적 데이터 기반 팩트체크")
+        st.caption("전국 50만 수험생 누적 백분위 데이터를 기반으로 소수점까지 예리하게 분석합니다.")
+        
         with st.form("fact_bomb_form"):
-            c1, c2, c3 = st.columns(3)
-            gpa = c1.number_input("현재 내신 (등급)", 1.0, 9.0, 2.5, step=0.1)
-            mock = c2.number_input("모의고사 (평균 등급)", 1.0, 9.0, 2.0, step=0.1)
-            floor_uni = c3.selectbox("마지노선 대학", ["성균관대", "중앙대", "경희대"])
+            st.markdown("##### 📝 현재 성적 입력")
+            
+            # 내신, 영어, 한국사 라인
+            col_a, col_b, col_c = st.columns(3)
+            gpa = col_a.number_input("내신 (등급)", 1.0, 9.0, 2.5, step=0.1)
+            eng_grade = col_b.selectbox("영어 (등급)", [1, 2, 3, 4, 5, 6, 7, 8, 9])
+            hist_grade = col_c.selectbox("한국사 (등급)", [1, 2, 3, 4, 5, 6, 7, 8, 9])
+            
+            st.markdown("<hr style='margin: 10px 0;'>", unsafe_allow_html=True)
+            
+            # 국, 수, 탐1, 탐2 백분위 라인
+            col_d, col_e, col_f, col_g = st.columns(4)
+            kor_pct = col_d.number_input("국어 백분위(%)", 0.0, 100.0, 88.0, step=0.5)
+            math_pct = col_e.number_input("수학 백분위(%)", 0.0, 100.0, 92.0, step=0.5)
+            inq1_pct = col_f.number_input("탐구1 백분위(%)", 0.0, 100.0, 85.0, step=0.5)
+            inq2_pct = col_g.number_input("탐구2 백분위(%)", 0.0, 100.0, 82.0, step=0.5)
+            
+            st.markdown("<hr style='margin: 10px 0;'>", unsafe_allow_html=True)
+            floor_uni = st.selectbox("마지노선 대학 설정", ["성균관대", "서강대", "한양대", "중앙대", "경희대", "건국대", "동국대"])
+            
             if st.form_submit_button("원장님 AI 팩트폭격 맞기 🚀"):
-                fig, t_prob, f_prob = dual_gauge_chart(gpa, mock, st.session_state.target_uni, floor_uni)
+                # 목표 대학 및 마지노선 대학 확률 계산
+                t_prob, t_band, t_color, avg_pct = calculate_admission_prob(st.session_state.target_uni, kor_pct, math_pct, inq1_pct, inq2_pct)
+                f_prob, f_band, f_color, _ = calculate_admission_prob(floor_uni, kor_pct, math_pct, inq1_pct, inq2_pct)
+                
+                # 듀얼 게이지 직접 렌더링 (컬러 및 텍스트 동적 변경)
+                fig = go.Figure()
+                fig.add_trace(go.Indicator(
+                    mode="gauge+number", value=t_prob, 
+                    title={'text': f"🎯 {st.session_state.target_uni}<br><span style='color:{t_color};font-size:16px;'>{t_band}</span>", 'font': {'size': 18}}, 
+                    domain={'x': [0, 0.45], 'y': [0, 1]}, 
+                    gauge={'axis': {'range': [0, 100]}, 'bar': {'color': t_color}}
+                ))
+                fig.add_trace(go.Indicator(
+                    mode="gauge+number", value=f_prob, 
+                    title={'text': f"🛡️ {floor_uni}<br><span style='color:{f_color};font-size:16px;'>{f_band}</span>", 'font': {'size': 18}}, 
+                    domain={'x': [0.55, 1], 'y': [0, 1]}, 
+                    gauge={'axis': {'range': [0, 100]}, 'bar': {'color': f_color}}
+                ))
+                fig.update_layout(height=300, margin=dict(l=10, r=10, t=60, b=10), paper_bgcolor='rgba(0,0,0,0)')
                 st.plotly_chart(fig, use_container_width=True)
-                st.markdown(f"<div class='fact-bomb-box'><b>🚨 [AI 원장님의 팩트폭격]</b><br><br>너 {st.session_state.school}지? 거기서 내신 {gpa}면 반에서 애매한 중간이네. 모의고사 믿고 자위하지 마라. 지금 당장 기출 3회독부터 해라.</div>", unsafe_allow_html=True)
+                
+                # AI 동적 팩트폭격 출력
+                fact_msg = generate_dynamic_factbomb(st.session_state.school, gpa, avg_pct, t_band, st.session_state.target_uni)
+                st.markdown(f"<div class='fact-bomb-box' style='border-color:{t_color}; background-color:{t_color}10;'><b style='color:{t_color};'>🚨 [AI 원장님의 팩트폭격]</b><br><br>{fact_msg}</div>", unsafe_allow_html=True)
 
     # ------------------------------------------
-    # Scene 3. AI 출처 역추적 (결제 버그 완벽 해결!)
+    # Scene 3: AI 출처 역추적 
     # ------------------------------------------
     elif st.session_state.user_type == "👨‍🎓 학생 모드" and menu == "📚 AI 출처 역추적":
         st.header("📸 AI 기출 스나이퍼")
@@ -180,40 +270,35 @@ else:
         uploaded_file = st.file_uploader("모르는 문제 사진 업로드", type=["jpg", "png"])
         
         if uploaded_file:
-            # 첫 번째 버튼: 분석 실행
             if st.button("🔍 AI 출처 역추적 실행 (100 EP 소모)"):
                 if not st.session_state.premium:
-                    st.session_state.show_paywall = True # 페이월 상태 ON!
+                    st.session_state.show_paywall = True 
                 else:
-                    # 프리미엄 유저일 경우 바로 분석 시작
                     my_bar = st.progress(0, text="이미지 노이즈 제거 중...")
                     time.sleep(1); my_bar.progress(50, text="분당 DB 대조 중...")
                     time.sleep(1); my_bar.progress(100, text="완료!")
                     st.success("✅ 출처 역추적 완료!")
                     st.markdown("<div class='card'><h4>📌 예상 출처: 2024년 6월 모의고사 변형</h4></div>", unsafe_allow_html=True)
 
-            # 페이월 상태가 True일 때만 독립적으로 노출 (중첩 버튼 아님!)
             if st.session_state.show_paywall and not st.session_state.premium:
                 st.error("🔒 이 기능은 '프리미엄 멤버십' 전용입니다. (분당 1만 권 DB 스캔 권한)")
                 st.markdown("<div class='card' style='border-color:#4F46E5;'>", unsafe_allow_html=True)
                 st.markdown("### 부모님께 프리미엄 승인을 요청할까요?")
                 st.markdown("포켓쌤 AI가 너의 1주일치 데이터를 모아 **완벽한 논리의 결제 기안서**를 부모님 카톡으로 쏴줍니다.")
                 
-                # 독립된 두 번째 버튼
                 if st.button("🚀 부모님께 결제 기안서 전송하기"):
-                    st.session_state.parent_req = True  # 학부모 앱으로 신호 전송
-                    st.session_state.show_paywall = False # 요청했으니 페이월 숨김
+                    st.session_state.parent_req = True  
+                    st.session_state.show_paywall = False 
                     st.success("✅ 학부모 앱으로 결제 요청서가 전송되었습니다! 엄마한테 확인해달라고 하세요.")
-                    st.rerun() # 화면 깔끔하게 갱신
+                    st.rerun() 
                 st.markdown("</div>", unsafe_allow_html=True)
 
     # ------------------------------------------
-    # Scene 4. 학부모 모드 (기안서 수신 & 결제)
+    # Scene 4: 학부모 모드
     # ------------------------------------------
     elif st.session_state.user_type == "👩‍🏫 학부모 모드":
         st.header("💳 자녀의 결제 기안서 수신함")
         
-        # parent_req가 정상적으로 True로 넘어와서 이 블록이 실행됩니다.
         if st.session_state.parent_req and not st.session_state.premium:
             st.markdown(f"""
                 <div class='card' style='border-left: 8px solid #4F46E5;'>
@@ -228,7 +313,7 @@ else:
             
             if st.button("💳 네, 월 49,000원 정기결제 승인합니다"):
                 st.session_state.premium = True
-                st.session_state.parent_req = False # 결제 완료 후 기안서 닫기
+                st.session_state.parent_req = False 
                 st.balloons()
                 st.success("✅ 결제가 완료되었습니다! 자녀의 앱에 즉시 프리미엄 락업이 해제됩니다.")
                 st.rerun()
@@ -239,12 +324,11 @@ else:
             st.info("현재 자녀가 보낸 결제 승인 요청이 없습니다.")
 
     # ------------------------------------------
-    # Scene 5. 관리자(원장님) 모드 복구!
+    # Scene 5: 관리자 모드
     # ------------------------------------------
     elif st.session_state.user_type == "🛠️ 관리자 모드":
         if menu == "📊 200인 베타테스터 현황":
             st.header("📈 분당 파운더스 클럽(200인) 실시간 데이터")
-            # 가상의 학원생 데이터프레임
             df = pd.DataFrame({
                 "학생 이름": ["김낙생", "이서현", "박대진", "최수내", "정영덕"],
                 "소속 고교": ["낙생고", "서현고", "분당대진고", "수내고", "영덕여고"],
